@@ -35,7 +35,7 @@
     "moment-timezone": "^0.5.34",
     "mongoose": "^9.0.0",
     "mqtt": "^4.3.7",
-    "@eryxenx/fca": "^1.2.0",
+    "jabed-fca": "^0.3.3",
     "node-cron": "^3.0.2",
     "npmlog": "^7.0.1",
     "ora": "^5.4.1",
@@ -93,4 +93,4 @@
     "prompt-checkbox": "^2.2.0",
     "terser": "^5.15.0"
   }
-} 
+}
