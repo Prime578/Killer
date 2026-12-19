@@ -1,127 +1,140 @@
- const fs = require("fs-extra");
+const fs = require("fs");
+const os = require("os");
 const path = require("path");
-const https = require("https");
-const { utils } = global;
+const axios = require("axios");
+
+// ✏️ Image/gif link. Direct link is best (https://i.imgur.com/xxxx.gif or catbox.moe).
+// An imgur album link also works (the bot tries to find the image inside it).
+const LINK = "https://imgur.com/a/BqEquGn";
+const OWNER = "Ry Samir";
+const BOT_NAME = "NX AI";
+const TIMEZONE = "Asia/Dhaka";
+
+const HEADERS = {
+  "User-Agent": "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36",
+  "Referer": "https://imgur.com/",
+  "Accept": "text/html,image/*,*/*"
+};
+
+let cachedFile = null;
+let lastFail = 0;
+
+async function findDirectUrl(link) {
+  if (/\.(gif|png|jpe?g|webp)(\?.*)?$/i.test(link)) return link.split("?")[0];
+  for (const u of [link, link.replace(/\/$/, "") + "/embed"]) {
+    try {
+      const { data } = await axios.get(u, { headers: HEADERS, timeout: 12000 });
+      const og = data.match(/property="og:image"\s+content="([^"]+)"/i);
+      if (og && /\.(gif|png|jpe?g)/i.test(og[1])) return og[1].split("?")[0];
+      const m = data.match(/i\.imgur\.com\/([A-Za-z0-9]{5,8})\.(gif|gifv|mp4|jpg|jpeg|png)/i);
+      if (m) return `https://i.imgur.com/${m[1]}.${/gif|mp4/i.test(m[2]) ? "gif" : m[2]}`;
+    } catch (e) {}
+  }
+  throw new Error("image not found in link, use a direct image link");
+}
+
+async function getImage() {
+  if (cachedFile && fs.existsSync(cachedFile)) return fs.createReadStream(cachedFile);
+  if (Date.now() - lastFail < 60000) throw new Error("recent failure, skipping retry");
+  try {
+    const url = await findDirectUrl(LINK);
+    const ext = (url.match(/\.(gif|png|jpe?g|webp)$/i) || [".gif"])[0];
+    const file = path.join(os.tmpdir(), "prefix_ry_samir" + ext);
+    const res = await axios.get(url, { responseType: "arraybuffer", headers: HEADERS, timeout: 20000 });
+    fs.writeFileSync(file, Buffer.from(res.data));
+    cachedFile = file;
+    return fs.createReadStream(file);
+  } catch (e) {
+    lastFail = Date.now();
+    throw e;
+  }
+}
+
+function fmtUptime(sec) {
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60);
+  return `${d ? d + "d " : ""}${h}h ${m}m ${s}s`;
+}
+
+async function sendInfo(message, event, threadsData, sysPrefix) {
+  const start = Date.now();
+  let boxPrefix = sysPrefix;
+  try { boxPrefix = (await threadsData.get(event.threadID, "data.prefix")) || sysPrefix; } catch (e) {}
+
+  let cmds = "?";
+  try { cmds = global.GoatBot.commands.size; } catch (e) {}
+  let name = BOT_NAME;
+  try { name = global.GoatBot.config.nickNameBot || BOT_NAME; } catch (e) {}
+  const now = new Date().toLocaleString("en-GB", { timeZone: TIMEZONE, hour12: true });
+
+  const body =
+    "╭━━━━━━━━━━━━━━━━━━╮\n" +
+    `   ⚡ ${name} • 𝗣𝗥𝗘𝗙𝗜𝗫 ⚡\n` +
+    "╰━━━━━━━━━━━━━━━━━━╯\n\n" +
+    `🌐 System Prefix  ➜  ${sysPrefix}\n` +
+    `💬 Group Prefix   ➜  ${boxPrefix}\n\n` +
+    `📦 Commands  ➜  ${cmds}\n` +
+    `⏱️ Uptime    ➜  ${fmtUptime(process.uptime())}\n` +
+    `🕒 Time      ➜  ${now}\n\n` +
+    `📜 Type ${boxPrefix}help for all commands\n` +
+    `👑 Owner : ${OWNER}`;
+
+  try {
+    const attachment = await getImage();
+    return await message.reply({ body: body + `\n⚡ ${Date.now() - start}ms`, attachment });
+  } catch (e) {
+    console.log("[prefix] image error:", e.message);
+    return message.reply(body);
+  }
+}
 
 module.exports = {
   config: {
     name: "prefix",
-    version: "1.7", 
-    author: "Ry Samir",
+    version: "4.0",
+    author: OWNER,
     countDown: 5,
     role: 0,
-    description: "Change the bot's prefix or show current prefix.",
+    shortDescription: "Show or change the bot prefix",
+    longDescription: "Stylish prefix card with image, uptime and info. Change prefix for a group or globally.",
     category: "system",
     guide: {
-      en: "{pn} <new prefix> : change prefix in this chat\n" +
-          "{pn} <new prefix> -g : change global prefix (admin only)\n" +
-          "{pn} reset : reset to default\n" +
-          "Just type \"prefix\""
+      en: "{pn} → show prefix\n{pn} <new> → change for this group (group admin)\n{pn} <new> -g → change globally (bot admin)\n{pn} reset → reset group prefix"
     }
   },
 
-  langs: {
-    en: {
-      reset: "✨ ʏᴏᴜʀ ᴘʀᴇғɪx ʀᴇsᴇᴛ ᴛᴏ ᴅᴇғᴀᴜʟᴛ: %1",
-      onlyAdmin: "❌ ᴏɴʟʏ ᴀᴅᴍɪɴ ᴄᴀɴ ᴄʜᴀɴɢᴇ ᴛʜᴇ sʏsᴛᴇᴍ ᴘʀᴇғɪx",
-      confirmGlobal: "🪶 ᴘʟᴇᴀsᴇ ʀᴇᴀᴄᴛ ᴛᴏ ᴛʜɪs ᴍᴇssᴀɢᴇ ᴛᴏ ᴄᴏɴғɪʀᴍ sʏsᴛᴇᴍ ᴘʀᴇғɪx ᴄʜᴀɴɢᴇ",
-      confirmThisThread: "🪶 ᴘʟᴇᴀsᴇ ʀᴇᴀᴄᴛ ᴛᴏ ᴛʜɪs ᴍᴇssᴀɢᴇ ᴛᴏ ᴄᴏɴғɪʀᴍ ᴄʜᴀɴɢᴇ ɪɴ ᴛʜɪs ᴄʜᴀᴛ",
-      successGlobal: "✅ ᴄʜᴀɴɢᴇᴅ sʏsᴛᴇᴍ ᴘʀᴇғɪx ᴛᴏ: %1\n🔄 Please restart the bot to apply globally.",
-      successThisThread: "✅ ᴄʜᴀɴɢᴇᴅ ᴘʀᴇғɪx ɪɴ ᴛʜɪs ᴄʜᴀᴛ ᴛᴏ: %1",
-      myPrefix: "✨⋆⁺₊⋆ ────────── ୨✨\n\n" +
-                "🌸𝐀𝐒𝐒𝐀𝐋𝐀𝐌𝐔𝐀𝐋𝐀𝐈𝐊𝐔𝐌🦋\n" +
-                "✨𝐇𝐞𝐥𝐥𝐨  %1  I'm  %4 at your service 🫡\n" +
-                " ╰┈➤ \n 📌 𝐏𝐑𝐄𝐅𝐈𝐗 𝐈𝐍𝐅𝐎𝐑𝐌𝐀𝐓𝐈𝐎𝐍\n" +
-                " ╰┈➤🌐 Global:  %2\n" +
-                " ➥ 💬 This Chat:  %3\n\n"+
-                "〔 🎀 𝐎𝐰𝐧𝐞𝐫 : —͞Ry Samir 😈 〕\n\n" +
-                "╰──────────────⧕"
-    }
-  },
+  onStart: async function ({ message, event, args, threadsData, role }) {
+    const { threadID } = event;
+    const sysPrefix = global.GoatBot.config.prefix;
 
-  onStart: async function({ message, role, args, commandName, event, threadsData, getLang, api }) {
-    if (!args[0]) return message.SyntaxError();
+    if (!args[0]) return sendInfo(message, event, threadsData, sysPrefix);
 
-    if (args[0] === 'reset') {
-      await threadsData.set(event.threadID, null, "data.prefix");
-      return message.reply(getLang("reset", global.GoatBot.config.prefix));
+    if (args[0].toLowerCase() === "reset") {
+      if (role < 1) return message.reply("⚠️ Only group admins can reset the group prefix.");
+      await threadsData.set(threadID, null, "data.prefix");
+      return message.reply(`✅ Group prefix reset to: ${sysPrefix}`);
     }
 
     const newPrefix = args[0];
-    const formSet = {
-      commandName,
-      author: event.senderID,
-      newPrefix,
-      setGlobal: args[1] === "-g"
-    };
+    if (newPrefix.length > 5)
+      return message.reply("⚠️ Prefix can be at most 5 characters.");
 
-    if (formSet.setGlobal && role < 2) return message.reply(getLang("onlyAdmin"));
-
-    return message.reply(
-      formSet.setGlobal ? getLang("confirmGlobal") : getLang("confirmThisThread"),
-      (err, info) => {
-        if (err) return;
-        global.GoatBot.onReaction.set(info.messageID, formSet);
-      }
-    );
-  },
-
-  onReaction: async function({ message, threadsData, event, Reaction, getLang }) {
-    const { author, newPrefix, setGlobal } = Reaction;
-    if (event.userID !== author) return;
-
-    if (setGlobal) {
+    if (args[1] === "-g") {
+      if (role < 2) return message.reply("⚠️ Only bot admins can change the global prefix.");
       global.GoatBot.config.prefix = newPrefix;
-      fs.writeFileSync(global.client.dirConfig, JSON.stringify(global.GoatBot.config, null, 2));
-      return message.reply(getLang("successGlobal", newPrefix));
-    } else {
-      // কী-টি সহজ করে দেওয়া হয়েছে যাতে কোর হ্যান্ডলার দ্রুত চিনতে পারে
-      await threadsData.set(event.threadID, newPrefix, "data.prefix");
-      return message.reply(getLang("successThisThread", newPrefix));
+      try {
+        fs.writeFileSync(global.client.dirConfig, JSON.stringify(global.GoatBot.config, null, 2));
+      } catch (e) {}
+      return message.reply(`✅ Global prefix changed to: ${newPrefix}`);
     }
+
+    if (role < 1) return message.reply("⚠️ Only group admins can change the group prefix.");
+    await threadsData.set(threadID, newPrefix, "data.prefix");
+    return message.reply(`✅ Group prefix changed to: ${newPrefix}`);
   },
 
-  onChat: async function({ event, message, getLang, usersData }) {
-    if (!event.body || event.body.toLowerCase() !== "prefix") return;
-
-    const userName = await usersData.getName(event.senderID);
-    const botName = global.GoatBot.config.nickNameBot || "Bot";
-    const globalPrefix = global.GoatBot.config.prefix;
-    const threadPrefix = utils.getPrefix(event.threadID) || globalPrefix;
-
-    const mediaURLs = [
-      "https://i.imgur.com/F4UeGdJ.mp4",
-      "https://i.imgur.com/W06OhiM.mp4", 
-    ];
-
-    // মিডিয়া ডাউনলোডার লজিক (আপনার আগের কোডের মতোই)
-    const cacheDir = path.join(__dirname, "cache");
-    if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
-    const indexFile = path.join(cacheDir, "prefix_media_index.json");
-    let index = 0;
-    if (fs.existsSync(indexFile)) {
-      try { index = (JSON.parse(fs.readFileSync(indexFile, "utf8")).index + 1) % mediaURLs.length; } catch (e) {}
+  onChat: async function ({ event, message, threadsData }) {
+    if ((event.body || "").trim().toLowerCase() === "prefix") {
+      return sendInfo(message, event, threadsData, global.GoatBot.config.prefix);
     }
-    fs.writeFileSync(indexFile, JSON.stringify({ index }));
-
-    const mediaPath = path.join(cacheDir, `prefix_media_${index}.mp4`);
-    if (!fs.existsSync(mediaPath)) {
-        await downloadFile(mediaURLs[index], mediaPath);
-    }
-
-    return message.reply({
-      body: getLang("myPrefix", userName, globalPrefix, threadPrefix, botName),
-      attachment: fs.existsSync(mediaPath) ? [fs.createReadStream(mediaPath)] : []
-    });
   }
 };
-
-function downloadFile(url, dest) {
-  return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(dest);
-    https.get(url, (res) => {
-      res.pipe(file);
-      file.on("finish", () => file.close(resolve));
-    }).on("error", reject);
-  });
-      }
